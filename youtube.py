@@ -29,6 +29,13 @@ def api_key():
     key = os.environ.get("YOUTUBE_API_KEY", "").strip()
     if not key and KEY_FILE.exists():
         key = KEY_FILE.read_text(encoding="utf-8").strip()
+    if not key:
+        # Streamlit Cloud에 올렸을 때: Secrets 칸에 넣은 YOUTUBE_API_KEY를 읽는다
+        try:
+            import streamlit as st
+            key = str(st.secrets.get("YOUTUBE_API_KEY", "")).strip()
+        except Exception:
+            pass
     return key
 
 
