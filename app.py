@@ -1,10 +1,13 @@
 """실행: 터미널에서  streamlit run app.py"""
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+
+KST = timezone(timedelta(hours=9))  # 서버가 외국에 있어도 한국 시간으로
 
 import streamlit as st
 
 import recommender as rc
+from understand import understand
 import youtube as yt
 
 st.set_page_config(page_title="맞춤 영상 추천기", page_icon="▶", layout="centered")
@@ -19,18 +22,13 @@ def esc(s):
 st.title("지금 나한테 맞는 영상 추천")
 st.caption("카테고리나 상황을 고르고, 지금 내 일상에 맞는 해시태그를 누르면 볼 시간에 맞춰 영상을 골라 줘요.")
 
-if rc.real_mode():
-    st.success("진짜 유튜브 영상으로 추천하는 중", icon="▶")
-else:
-    st.info("API 키가 없어서 예시 영상으로 추천하는 중이에요. api_key.txt를 넣으면 진짜 유튜브 영상이 나와요.")
-
 # ---------- 옆 칸: 인기 급상승 ----------
-with st.sidebar:
-    st.header("지금 인기 급상승")
-    if rc.real_mode():
+if rc.real_mode():
+    with st.sidebar:
+        st.header("지금 인기 급상승")
         try:
             hot = yt.trending()
-            st.caption(f"한국 기준 · {datetime.now():%m월 %d일 %H시} · 1시간마다 새로고침")
+            st.caption(f"한국 기준 · {datetime.now(KST):%m월 %d일 %H시} · 1시간마다 새로고침")
             for i, v in enumerate(hot[:10], 1):
                 st.markdown(f"**{i}.** [{esc(v['title'])}]({v['url']})")
                 st.caption(f"{esc(v['channel'])} · 조회수 {rc.views_text(v['views'])}")
@@ -38,8 +36,6 @@ with st.sidebar:
             st.write(" ".join("#" + t for t in rc.trending_tags()[:8]) or "-")
         except yt.YouTubeError as e:
             st.error(str(e))
-    else:
-        st.caption("API 키를 넣으면 유튜브 한국 인기 급상승 TOP 10이 여기 떠요.")
 
 nick = st.text_input("닉네임", placeholder="실명 말고 닉네임").strip()
 if not nick:
@@ -56,22 +52,37 @@ with tab_rec:
     if mode == "카테고리":
         cats = st.multiselect("보고 싶은 카테고리", rc.CATEGORIES, default=rc.CATEGORIES[2:3])
         sit = None
+        sent_tags = []
     else:
         cats = None
+        sent_tags = []
         sit_text = st.text_input("지금 상황을 편하게 써 봐 (선택)",
                                  placeholder="예: 시험 끝나서 심심해 / 버스 30분 타야 해 / 우울해서 잠이 안 와")
-        matched = rc.match_situations(sit_text)
-        mins = rc.minutes_in(sit_text)
+        und = understand(sit_text)  # 형태소 분석으로 문장을 상황·해시태그·검색어·시간으로 나눈다
+        matched, mins = und["situations"], und["minutes"]
+        sent_tags = und["tags"]
         if mins and st.session_state.get("_mins_from") != sit_text:
             # 문장에 시간이 있으면 볼 시간 슬라이더를 그 근처로 맞춘다 (한 번만)
             st.session_state["time_range"] = (max(1, mins - 5), min(180, mins))
             st.session_state["_mins_from"] = sit_text
-        if sit_text and matched:
-            st.caption("이렇게 이해했어요: " + ", ".join(matched) + (f" · {mins}분" if mins else ""))
-        elif sit_text:
-            st.caption("딱 맞는 상황을 못 찾아서, 쓴 문장 그대로 유튜브에서 찾아볼게요.")
-            if not query:
-                query = sit_text
+        if sit_text:
+            parts = []
+            if matched:
+                parts.append("상황 " + ", ".join(matched))
+            if sent_tags:
+                parts.append("해시태그 " + " ".join("#" + t for t in sent_tags))
+            if und["query"]:
+                parts.append(f"검색어 '{und['query']}'")
+            if mins:
+                parts.append(f"{mins}분")
+            if parts:
+                st.caption("이렇게 이해했어요: " + " · ".join(parts))
+                if und["query"] and not query:
+                    query = und["query"]
+            else:
+                st.caption("문장에서 아는 낱말을 못 찾아서, 쓴 문장 그대로 유튜브에서 찾아볼게요.")
+                if not query:
+                    query = sit_text
         st.write("아니면 직접 골라 줘 (여러 개 가능)")
         picked = []
         for group, items in rc.SIT_GROUPS.items():
@@ -80,7 +91,7 @@ with tab_rec:
         if not sit and not query:
             st.info("상황을 하나 이상 고르거나 문장으로 써 줘.")
     key = f"{mode}_{cats}_{sit}"
-    tags = []
+    tags = list(sent_tags)  # 문장에서 알아낸 해시태그는 자동으로 들어간다
     if rc.real_mode():
         try:
             hot_tags = rc.trending_tags(mode, cats)
@@ -89,28 +100,52 @@ with tab_rec:
         if hot_tags:
             tags += st.pills("지금 뜨는 해시태그 (인기 급상승 영상에 실제로 달린 태그)", hot_tags,
                              selection_mode="multi", format_func=lambda t: "#" + t, key="hot_" + key) or []
-        tags += st.pills(f"{datetime.now().month}월 이맘때 키워드", rc.season_tags(),
+        tags += st.pills(f"{datetime.now(KST).month}월 이맘때 키워드", rc.season_tags(),
                          selection_mode="multi", format_func=lambda t: "#" + t, key="season_" + key) or []
     opts = rc.tag_options(mode, cats, sit)
     if opts:
         tags += st.pills("내 일상 키워드", opts, selection_mode="multi",
                          format_func=lambda t: "#" + t, key="life_" + key) or []
-    tag_text = st.text_input("해시태그 검색·추가", placeholder="예: 다이어트, 축구, 아이유 (쉼표로 여러 개)")
-    if tag_text:
-        found, new_tags = rc.find_tags(tag_text, rc.real_mode())
-        found = [t for t in found if t not in tags]
-        if found:
-            tags += st.pills("찾은 해시태그", found, selection_mode="multi",
-                             format_func=lambda t: "#" + t, key="found_" + tag_text) or []
-        if new_tags:
-            tags += st.pills("새로 만든 해시태그 (눌러서 고르면 이 말로 영상을 찾아요)", new_tags, selection_mode="multi",
-                             default=[] if found else new_tags, format_func=lambda t: "#" + t, key="new_" + tag_text) or []
+    # ---------- 해시태그 직접 넣기: 엔터 치면 바로 추가·선택, 여러 개 계속 쌓기 ----------
+    st.session_state.setdefault("my_tags", [])
+    st.session_state.setdefault("tag_suggest", [])
+
+    def add_typed():
+        text = st.session_state.get("tag_input", "")
+        words = [w.strip().lstrip("#").strip() for w in text.replace("#", ",").split(",")]
+        known = rc.all_tags()
+        for w in [w for w in words if w]:
+            same = next((t for t in known if t.lower() == w.replace(" ", "").lower()), w)  # 이미 있는 태그면 그 이름으로
+            if same not in st.session_state.my_tags:
+                st.session_state.my_tags.append(same)
+        picked_now = set(st.session_state.get("my_tags_pick") or []) | {
+            next((t for t in known if t.lower() == w.replace(" ", "").lower()), w) for w in words if w}
+        st.session_state["my_tags_pick"] = [t for t in st.session_state.my_tags if t in picked_now]
+        found, _ = rc.find_tags(text, False)
+        st.session_state.tag_suggest = [t for t in found if t not in st.session_state.my_tags][:8]
+        st.session_state.tag_input = ""  # 입력칸 비우기
+
+    def clear_typed():
+        st.session_state.my_tags = []
+        st.session_state.tag_suggest = []
+        st.session_state["my_tags_pick"] = []
+
+    st.text_input("해시태그 직접 넣기", key="tag_input", on_change=add_typed,
+                  placeholder="예: 축구 입력하고 엔터 → 또 다이어트 입력하고 엔터 (쉼표로 한 번에 여러 개도 돼요)")
+    if st.session_state.my_tags:
+        tags += st.pills("내가 넣은 해시태그 (눌러서 켜고 끄기)", st.session_state.my_tags, selection_mode="multi",
+                         format_func=lambda t: "#" + t, key="my_tags_pick") or []
+        st.button("넣은 해시태그 모두 지우기", on_click=clear_typed)
+    if st.session_state.tag_suggest:
+        tags += st.pills("비슷한 해시태그도 있어요 (누르면 같이 써요)", st.session_state.tag_suggest,
+                         selection_mode="multi", format_func=lambda t: "#" + t, key="suggest_pick") or []
+    tags = list(dict.fromkeys(tags))
     st.caption("여러 개 고를수록 그 키워드들에 함께 걸린 영상이 위로 와요."
                + (f" 하나도 안 고르면 일상 키워드 앞의 {rc.NO_TAG_LIMIT}개로 찾아요." if rc.real_mode() else ""))
     if "time_range" not in st.session_state:
         st.session_state["time_range"] = (20, 30)
-    lo, hi = st.slider("볼 시간 (최소 ~ 최대, 분)", 1, 180, key="time_range")
-    with st.expander("영상 한 개 길이 정하기"):
+    lo, hi = st.slider("총 볼 시간 (추천 영상들을 다 합친 시간, 분)", 1, 180, key="time_range")
+    with st.expander("영상 한 개 길이도 정하기 (선택)"):
         vlo, vhi = st.slider("영상 한 개 길이 (분)", 1, 120, (1, 120),
                              help="예: 4~15로 하면 4분보다 짧거나 15분보다 긴 영상은 빼요")
     skip = st.checkbox("이미 본 영상은 빼기", value=True)
@@ -128,11 +163,11 @@ with tab_rec:
     def show_card(v, info, r, where):
         """영상 카드 한 장 (where: 같은 영상이 두 군데 나와도 버튼 이름이 안 겹치게)"""
         with st.container(border=True):
-            left, right = st.columns([2, 3])
             if v.get("thumb"):
+                left, right = st.columns([2, 3])
                 left.image(v["thumb"])
             else:
-                left.markdown(f"### {v['category']}")
+                right = st.container()
             right.markdown(f"**{esc(v['title'])}**")
             meta = [v["category"], f"{v['minutes']}분"]
             if v.get("channel"):
