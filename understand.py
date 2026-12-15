@@ -123,6 +123,13 @@ def understand(text):
     if "시험" in lemmas and any(w in lemmas for w in ("끝", "끝나", "망하", "망치", "보")):
         if "내일" not in lemmas:
             score["시험 끝난 날"] = score.get("시험 끝난 날", 0) + 2
+    # '잠 자는 시간이 아깝다', '자기 싫다', '안 자고 싶다' → 자기 싫은 것: 잠 깨는 영상
+    if ("잠" in lemmas or "자" in lemmas) and any(w in lemmas for w in ("아깝", "싫", "아쉽")) or \
+            ("안" in lemmas and "자" in lemmas and "깨" not in lemmas and "오" not in lemmas):
+        score["자기 전"] = 0
+        score["졸릴 때"] = score.get("졸릴 때", 0) + 3
+        score["새벽"] = score.get("새벽", 0) + 1
+        score["의욕 없을 때"] = 0
     if "공부" in lemmas and "싫" not in lemmas:
         score["공부하면서"] = score.get("공부하면서", 0) + 1
     # 원래 쓰던 단어 목록(띄어쓰기 무시)도 함께 본다
@@ -145,7 +152,8 @@ def understand(text):
             tags.append(t)
             used.add(f)
     # '잠에 방해 안 되는', '조용한', '잔잔한' → 잠들기 좋은 영상
-    if any(f in ("조용", "잔잔", "차분") for f in lemmas) or ("잠" in lemmas and "깨" not in lemmas and any(f in NEG for f in lemmas)):
+    if any(f in ("조용", "잔잔", "차분") for f in lemmas) or ("잠" in lemmas and "깨" not in lemmas and score.get("자기 전", 0) > 0
+             and any(f in NEG for f in lemmas)):
         for t in ("잠안올때", "새벽감성"):
             if t not in tags:
                 tags.append(t)

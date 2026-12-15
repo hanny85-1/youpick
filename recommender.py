@@ -9,7 +9,7 @@
 import json
 import math
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import youtube as yt
@@ -82,8 +82,8 @@ SIT_GROUPS = {
         "쉬는 시간": (["쉬는시간", "10분남", "잠깐"], ["웃참", "거북목", "게임한판", "궁금한과학", "편의점꿀조합"]),
         "점심시간": (["점심"], ["혼밥", "친구랑같이", "수행평가", "진로고민", "예능클립"]),
         "학교 끝나고": (["하교", "학교끝", "학원가기전", "방과후"], ["간식먹방", "게임한판", "편의점꿀조합", "예능클립"]),
-        "자기 전": (["자기전", "잠자기", "잠이안", "잠안와", "못자", "침대", "누워", "밤에"], ["잠안올때", "새벽감성", "야식", "자기전스트레칭", "공포게임"]),
-        "새벽": (["새벽"], ["새벽감성", "잠안올때", "멍때리기", "야식"]),
+        "자기 전": (["자기전", "잠자기", "잠이안", "잠안와", "못자", "침대", "누워", "밤에"], ["잠안올때", "새벽감성", "자기전스트레칭", "공포게임", "야식"]),
+        "새벽": (["새벽"], ["새벽감성", "멍때리기", "잠안올때", "야식"]),
         "주말": (["주말", "토요일", "일요일", "쉬는날"], ["주말약속", "카페투어", "여행브이로그", "마크", "가족예능"]),
         "방학": (["방학"], ["방학계획", "갓생", "마크", "방구석홈트", "진로고민"]),
     },
@@ -208,15 +208,19 @@ def tag_options(mode, categories=None, situations=None):
     """일상 키워드 중 고른 카테고리(또는 상황들)에 맞는 것"""
     if mode == "카테고리":
         return [t for t, (_, cs) in LIFE.items() if set(cs) & set(categories or [])]
+    # 상황이 여러 개면 각 상황의 첫 번째 태그부터 번갈아 섞는다 (한 상황 태그만 앞에 몰리지 않게)
+    lists = [SITS[s][1] for s in situations or []]
     out = []
-    for sit in situations or []:
-        out += [t for t in SITS[sit][1] if t not in out]
+    for i in range(max((len(l) for l in lists), default=0)):
+        for l in lists:
+            if i < len(l) and l[i] not in out:
+                out.append(l[i])
     return out
 
 
 def season_tags(month=None):
     """지금 달에 맞는 키워드 (컴퓨터 날짜 기준)"""
-    return SEASON[month or datetime.now().month]
+    return SEASON[month or datetime.now(timezone(timedelta(hours=9))).month]
 
 
 def trending_tags(mode="상황", categories=None, n=12):
@@ -279,19 +283,20 @@ def query_for(tag, mode, categories):
     return tag
 
 
-def get_candidates(mode, categories, situations, tags, query=None):
-    """query = 검색창에 직접 쓴 말. 검색어도 해시태그 하나처럼 취급한다"""
+def get_candidates(mode, categories, situations, tags, query=None, raw_tags=()):
+    """query = 검색창에 직접 쓴 말. 검색어도 해시태그 하나처럼 취급한다
+    raw_tags = 사용자가 직접 써 넣은 해시태그: 카테고리 말을 붙이지 않고 쓴 그대로 검색한다"""
     if real_mode():
         use = list(tags or [])
         if not use and not query:
             use = tag_options(mode, categories, situations)[:NO_TAG_LIMIT]
-        searches = [(t, query_for(t, mode, categories)) for t in use]
+        searches = [(t, t if t in raw_tags or t in CATEGORIES else query_for(t, mode, categories)) for t in use]
         if query:
             searches.append((query, query))  # 검색어는 카테고리 말을 붙이지 않고 그대로 검색
         found = {}
         for t, q in searches:
             for v in yt.search(q):
-                if mode == "카테고리" and categories and t != query:
+                if mode == "카테고리" and categories and t != query and t not in raw_tags:
                     cat = next((c for c in categories if t in LIFE and c in LIFE[t][1]), categories[0])
                 else:
                     cat = YT_CAT.get(v.get("yt_category"), LIFE[t][1][0] if t in LIFE else "예능")
@@ -426,13 +431,13 @@ def fit_time(items, lo, hi):
 
 
 def recommend(nick, mode, time_range, categories=None, situations=None, skip_watched=True, tags=None,
-              query=None, video_len=(1, 999)):
+              query=None, video_len=(1, 999), raw_tags=()):
     """time_range = (최소, 최대) 총 시청 시간, video_len = (최소, 최대) 영상 한 개 길이"""
     history = load_history()
     rec = user_record(history, nick)
     query = (query or "").strip()
 
-    cands = get_candidates(mode, categories, situations, tags, query)
+    cands = get_candidates(mode, categories, situations, tags, query, raw_tags)
     cands = [v for v in cands if v["id"] not in rec["disliked"]
              and video_len[0] <= v["minutes"] <= video_len[1]]
     if skip_watched:

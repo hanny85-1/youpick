@@ -151,8 +151,11 @@ with tab_rec:
         tags += st.pills("비슷한 해시태그도 있어요 (누르면 같이 써요)", st.session_state.tag_suggest,
                          selection_mode="multi", format_func=lambda t: "#" + t, key="suggest_pick") or []
     tags = list(dict.fromkeys(tags))
-    st.caption("여러 개 고를수록 그 키워드들에 함께 걸린 영상이 위로 와요."
-               + (f" 하나도 안 고르면 일상 키워드 앞의 {rc.NO_TAG_LIMIT}개로 찾아요." if rc.real_mode() else ""))
+    default_tags = rc.tag_options(mode, cats, sit)[:rc.NO_TAG_LIMIT]
+    if tags or query:
+        st.caption("여러 개 고를수록 그 키워드들에 함께 걸린 영상이 위로 와요.")
+    elif default_tags and rc.real_mode():
+        st.caption("해시태그를 안 고르면 " + " ".join("#" + t for t in default_tags) + " 로 찾아요.")
     if "time_range" not in st.session_state:
         st.session_state["time_range"] = (20, 30)
     lo, hi = st.slider("총 볼 시간 (추천 영상들을 다 합친 시간, 분)", 1, 180, key="time_range")
@@ -165,7 +168,8 @@ with tab_rec:
         try:
             with st.spinner("영상 찾는 중…"):
                 (st.session_state.result, st.session_state.channels,
-                 st.session_state.rest) = rc.recommend(nick, mode, (lo, hi), cats, sit, skip, tags, query, (vlo, vhi))
+                 st.session_state.rest) = rc.recommend(nick, mode, (lo, hi), cats, sit, skip, tags, query, (vlo, vhi),
+                                                   raw_tags=st.session_state.my_tags)
                 st.session_state.more = 0
             st.session_state.range = (lo, hi)
         except yt.YouTubeError as e:
