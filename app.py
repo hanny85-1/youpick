@@ -5,12 +5,23 @@ from datetime import datetime, timedelta, timezone
 KST = timezone(timedelta(hours=9))  # 서버가 외국에 있어도 한국 시간으로
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 import recommender as rc
 from understand import understand
 import youtube as yt
 
 st.set_page_config(page_title="맞춤 영상 추천기", page_icon="▶", layout="centered")
+
+# 크롬 자동 번역이 화면을 건드리면 'removeChild' 에러가 나서, 이 페이지는 한국어이고 번역하지 말라고 알려 준다
+NO_TRANSLATE = """<script>
+const d = (window.parent || window).document.documentElement;
+d.lang = 'ko'; d.setAttribute('translate', 'no'); d.classList.add('notranslate');
+</script>"""
+try:
+    st.html(NO_TRANSLATE, unsafe_allow_javascript=True)  # 새 버전 Streamlit
+except TypeError:
+    components.html(NO_TRANSLATE, height=0)  # 예전 버전 Streamlit
 
 
 def esc(s):

@@ -89,6 +89,19 @@ def tokens(text):
         return [(w, "NNG") for w in re.findall(r"[가-힣A-Za-z0-9]+", text)]
 
 
+NEG = {"않", "안", "못", "말", "빼", "제외"}  # "없"은 빼: "영상 없나?"는 부정이 아니라 질문
+
+
+def negated(toks, i):
+    """i번째 낱말 뒤 3칸 안에 '않다·안·못·말고·빼고'가 오면 부정된 말 (예: 방해되지 않는, 공포 말고)"""
+    return any(f in NEG for f, _ in toks[i + 1:i + 4])
+
+
+def is_action(toks, i):
+    """'방해되다', '정리하다'처럼 뒤에 하다·되다가 붙은 명사는 영상 주제가 아니라 행동"""
+    return i + 1 < len(toks) and toks[i + 1][1] in ("XSV", "XSA")
+
+
 def understand(text):
     text = (text or "").strip()
     if not text:
@@ -123,11 +136,19 @@ def understand(text):
     # 2) 해시태그: 낱말 사전 + 이미 있는 해시태그 이름과 같은 낱말
     known = set(rc.all_tags())
     tags = []
-    for f, _ in toks:
+    for i, (f, _) in enumerate(toks):
         t = WORD_TAG.get(f) or (f if f in known else None)
+        if t and negated(toks, i):  # '공포 말고' → #공포게임 안 넣음
+            used.add(f)
+            continue
         if t and t not in tags and t in known:
             tags.append(t)
             used.add(f)
+    # '잠에 방해 안 되는', '조용한', '잔잔한' → 잠들기 좋은 영상
+    if any(f in ("조용", "잔잔", "차분") for f in lemmas) or ("잠" in lemmas and "깨" not in lemmas and any(f in NEG for f in lemmas)):
+        for t in ("잠안올때", "새벽감성"):
+            if t not in tags:
+                tags.append(t)
 
     # 3) 시간: '20분', '1시간 반'
     minutes = rc.minutes_in(text)
@@ -135,13 +156,15 @@ def understand(text):
     # 4) 검색어: 어디에도 안 쓰인 고유명사·일반명사·외국어 (문장에 나온 순서대로, 3개까지)
     #    해시태그로 쓰인 낱말이라도 검색어 낱말 바로 옆에 붙어 있으면 같이 쓴다 (마크 건축, 공포 게임 실황)
     nouns = [(i, f) for i, (f, tag) in enumerate(toks) if tag in ("NNP", "NNG", "SL", "XR")]
-    content = [(i, f) for i, f in nouns if f not in used and f not in STOP and (len(f) >= 2 or toks[i][1] != "NNG")]
+    content = [(i, f) for i, f in nouns if f not in used and f not in STOP and (len(f) >= 2 or toks[i][1] != "NNG")
+               and not negated(toks, i) and not (is_action(toks, i) and toks[i][1] != "NNP")]
     near = {i for i, _ in content}
     words = []
     for i, f in nouns:
         if f in words or f in STOP:
             continue
-        if (i, f) in content or (f in used and (i - 1 in near or i + 1 in near) and f not in WORD_SIT):
+        if (i, f) in content or (f in used and (i - 1 in near or i + 1 in near) and f not in WORD_SIT
+                                 and not negated(toks, i)):
             words.append(f)
     query = " ".join(words[:3]) if content else ""
 
